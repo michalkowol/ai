@@ -65,7 +65,7 @@ The image ships with [mise](https://mise.jdx.dev) and these preinstalled runtime
 
 | Tool | Versions | Global default |
 | --- | --- | --- |
-| Node.js | `lts/jod` (22), `lts/lithium` (26) | `lts/lithium` |
+| Node.js | `22`, `26` | `26` |
 | Python | latest 3.x | latest 3.x |
 | Java (Temurin) | 11, 21, 25 | 25 |
 
