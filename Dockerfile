@@ -13,8 +13,8 @@ USER ubuntu
 ENV PATH="/home/ubuntu/.local/bin:/home/ubuntu/.local/share/mise/shims:$PATH"
 
 RUN curl -fsSL https://mise.run | sh
-RUN mise install node@22 node@26 pnpm@10 pnpm@11 python@3.14 java@temurin-11 java@temurin-21 java@temurin-25 \
-    && mise use -g node@26 pnpm@11 python@3.14 java@temurin-25 \
+RUN mise install node@22 node@26 pnpm@10 pnpm@11 pnpm@12 python@3.14 java@temurin-11 java@temurin-21 java@temurin-25 \
+    && mise use -g node@26 pnpm@12 python@3.14 java@temurin-25 \
     && mise reshim
 RUN echo 'eval "$(mise activate bash)"' >> /home/ubuntu/.bashrc
 
