@@ -176,6 +176,37 @@ printf 'GH_TOKEN=ghp_...\n' > ~/.config/ai/settings.env
 chmod 600 ~/.config/ai/settings.env
 ```
 
+## SSH key for GitHub
+
+Remotes such as `git@github.com:…` need an SSH key. Give the container a **dedicated key**, never one from
+your `~/.ssh`. `ai` mounts it only when the file exists, so without it nothing changes.
+
+```bash
+mkdir -p ~/.config/ai/ssh
+ssh-keygen -t ed25519 -N '' -C ai-container -f ~/.config/ai/ssh/github_ed25519
+chmod 600 ~/.config/ai/ssh/github_ed25519
+```
+
+Add `~/.config/ai/ssh/github_ed25519.pub` at [github.com/settings/ssh/new](https://github.com/settings/ssh/new)
+**twice**: once as an *Authentication key* and once as a *Signing key*. In organizations with SAML SSO, also
+click **Configure SSO** next to the authentication key and authorize it.
+
+What `ai` does with it:
+
+- mounts the key read-only at `/etc/ssh/ai/github_ed25519` and
+  [`config/ssh/github.conf`](config/ssh/github.conf) at `/etc/ssh/ssh_config.d/github.conf`. Only `github.com`
+  gets the key, other hosts are not offered it.
+- checks GitHub's host key against the pinned [`config/ssh/github_known_hosts`](config/ssh/github_known_hosts)
+  with `StrictHostKeyChecking yes`. When GitHub rotates its keys, regenerate the file from
+  [api.github.com/meta](https://api.github.com/meta) (`ssh_keys`) and check the fingerprints against
+  [GitHub's docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+- signs every commit and tag with the same key (`gpg.format=ssh`, `commit.gpgsign`, `tag.gpgsign` through
+  `GIT_CONFIG_COUNT`). GitHub shows them as Verified only if the committer email is a verified email of your account.
+
+The key has no passphrase and the agent can read it, so treat it as exposed to the agent: it reaches every repo
+your account can push to, like `GH_TOKEN`. If you suspect a leak, delete both entries at
+[github.com/settings/keys](https://github.com/settings/keys) and generate a new key.
+
 ## Browser (Playwright MCP)
 
 The image ships with [Playwright MCP](https://github.com/microsoft/playwright-mcp) and a headless Chromium,
@@ -237,7 +268,8 @@ key in `claude/.claude/mcp-needs-auth-cache.json`, and start `ai` again.
 ├── claude/            # Per-tool config mounted into the container
 ├── cursor/
 └── config/
-    └── claude/        # managed-settings.json -> /etc/claude-code/
+    ├── claude/        # managed-settings.json -> /etc/claude-code/
+    └── ssh/           # GitHub ssh config and pinned host keys, mounted when the SSH key exists
 ```
 
 ## License

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="html-spec" content="1">
+  <title>GitHub-only SSH key in the ai container</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/global-components.js"></script>
+  <script defer src="assets/local-components.js"></script>
+</head>
+<body>
+<main>
+
+  <spec-header date="2026-12-02" status="implemented">
+    <h1>GitHub-only SSH key in the ai container</h1>
+    <p>The container gets a separate SSH key, used only for <code>github.com</code>, with no access to the host keys.</p>
+  </spec-header>
+
+  <section id="context">
+    <h2>Context</h2>
+    <p>The repos the agent works with use SSH remotes (<code>git@github.com:…</code>), and the container has no key. Until now the only GitHub access was the dedicated <code>GH_TOKEN</code> for <code>gh</code>. We want an SSH key that works only with GitHub, is separate from the host keys and can be revoked quickly.</p>
+    <p>An SSH key on GitHub has no scope and no expiry date: a user key gives git access to every repo of the account, a deploy key to one repo. "GitHub only" therefore means two things: the container offers this key only to <code>github.com</code>, and the key is not registered anywhere else.</p>
+  </section>
+
+  <section id="facts">
+    <h2>Facts</h2>
+    <h3>Image and launcher</h3>
+    <ul>
+      <li>The image has OpenSSH 9.6 (<code>ssh</code>, <code>ssh-agent</code>, <code>ssh-keygen</code>), installed as a recommended package of <code>git</code>. <cite><code>ssh -V</code> in the container, <code>Dockerfile</code> without <code>--no-install-recommends</code></cite></li>
+      <li>The launcher mounts neither <code>~/.ssh</code> nor the host agent socket. <cite><code>ai</code>, <code>docker run</code></cite></li>
+      <li>Secrets are kept in <code>~/.config/ai/</code> outside the repo and passed only when the file exists. <cite><code>ai</code>, <code>SETTINGS_FILE</code>; README, "Hand the token to the container"</cite></li>
+      <li>The remote of this repo is <code>git@github.com:michalkowol/ai.git</code>. <cite><code>git remote -v</code></cite></li>
+      <li>The container starts with <code>--rm</code>, so a <code>~/.ssh/known_hosts</code> written during a session is gone after exit. <cite><code>ai</code>, <code>docker run -it --rm</code></cite></li>
+      <li>The container has no <code>~/.gitconfig</code>; the commit author is passed through <code>GIT_AUTHOR_*</code> and <code>GIT_COMMITTER_EMAIL</code>. <cite><code>ai</code>, <code>GIT_ENV</code></cite></li>
+    </ul>
+    <h3>Permissions</h3>
+    <ul>
+      <li><code>git push</code> is in the <code>ask</code> rules, so every push needs confirmation. <cite><code>config/claude/managed-settings.json</code></cite></li>
+      <li><code>gh ssh-key</code>, <code>gh repo deploy-key</code> and <code>gh auth setup-git</code> are denied, so the agent cannot add a key on GitHub by itself. <cite><code>config/claude/managed-settings.json</code></cite></li>
+      <li><code>GH_TOKEN</code> has the <code>repo</code> and <code>read:org</code> scopes, which already give access to every private repo of the account. <cite>README, "Create the token"</cite></li>
+    </ul>
+    <h3>GitHub</h3>
+    <ul>
+      <li>In organizations with SAML SSO, an SSH key must also be authorized for the organization (Configure SSO next to the key). <cite>GitHub Docs, "Authorizing an SSH key for use with SAML single sign-on"</cite></li>
+      <li>The same deploy key cannot be added to two repos. <cite>GitHub Docs, "Managing deploy keys"</cite></li>
+    </ul>
+  </section>
+
+  <section id="out-of-scope">
+    <h2>Out of scope</h2>
+    <ul>
+      <li>Host keys in <code>~/.ssh</code> and their configuration.</li>
+      <li>Replacing <code>GH_TOKEN</code> or changing its scope.</li>
+      <li>Adding the key on GitHub: the user does it by hand, the spec only covers the instructions in the README.</li>
+    </ul>
+  </section>
+
+  <section id="decisions">
+    <h2>Decision log</h2>
+
+    <spec-decision did="D1" round="1" from="Q1" topic="Key">
+      <p class="q">What kind of key on GitHub?</p>
+      <spec-option value="A" label="Separate account key (user key)" recommended chosen>Works in every repo and organization you have access to, like the current <code>GH_TOKEN</code> with the <code>repo</code> scope. A leak means git access to all those repos until you remove the key.</spec-option>
+      <spec-option value="B" label="Deploy key per repo">Access to one repo only. Every repo needs its own key (GitHub does not allow the same deploy key in two repos) and an admin to add it.</spec-option>
+      <p class="why">One key works in every repo and organization, and its reach does not exceed what <code>GH_TOKEN</code> with the <code>repo</code> scope already gives.</p>
+    </spec-decision>
+
+    <spec-decision did="D2" round="1" from="Q2" topic="Delivery">
+      <p class="q">How does the key get into the container?</p>
+      <spec-option value="A" label="Key file mounted read-only" recommended chosen>A key without a passphrase in <code>~/.config/ai/ssh/</code> on the host, mounted only when it exists (like <code>settings.env</code>). The simplest, but the agent can read the file and exfiltrate it, so the only protection is the narrow reach of the key and removing it quickly.</spec-option>
+      <spec-option value="B" label="Host agent forwarding (Docker Desktop)">Mount <code>/run/host-services/ssh-auth.sock</code>. The key is not readable in the container, but the container can use every key loaded in the host agent, not only the GitHub one.</spec-option>
+      <spec-option value="C" label="Key with passphrase + ssh-agent in the container">You type the passphrase when <code>ai</code> starts, the file on disk is encrypted. During the session the agent can still use the key through the socket, so the only gain is protecting the file on the host, at the cost of a passphrase prompt on every run.</spec-option>
+      <p class="why">The simplest option that gives the container no access to the host keys. The risk of exfiltrating the file is limited by a separate key that can be removed on GitHub quickly.</p>
+    </spec-decision>
+
+    <spec-decision did="D3" round="1" from="Q3" topic="Host verification">
+      <p class="q">How does the container know GitHub's host keys?</p>
+      <spec-option value="A" label="known_hosts in the repo, StrictHostKeyChecking yes" recommended chosen>GitHub's pinned keys (from <code>api.github.com/meta</code>) in a file in the repo, mounted read-only. No TOFU, but the file must be updated when GitHub rotates its keys.</spec-option>
+      <spec-option value="B" label="ssh-keyscan at image build">No file in the repo, but it trusts whatever the network returned at build time.</spec-option>
+      <spec-option value="C" label="StrictHostKeyChecking accept-new">Zero maintenance, but the first connection in every container trusts blindly, and <code>--rm</code> makes every run the first one.</spec-option>
+      <p class="why">Pinned keys protect every run, also with <code>--rm</code>, at the cost of a manual update when GitHub rotates its keys.</p>
+    </spec-decision>
+
+    <spec-decision did="D4" round="1" from="Q4" topic="GitHub only">
+      <p class="q">How to restrict the key to github.com?</p>
+      <spec-option value="A" label="ssh config mounted read-only" recommended chosen><code>Host github.com</code> with <code>IdentityFile</code> and <code>IdentitiesOnly yes</code>, and no identity for other hosts. Works for git and a manual <code>ssh -T git@github.com</code>, the agent cannot overwrite the file.</spec-option>
+      <spec-option value="B" label="GIT_SSH_COMMAND only">One variable in <code>docker run</code>, no config file. Applies to git only, plain <code>ssh</code> does not see the key.</spec-option>
+      <p class="why">The key is offered only to <code>github.com</code>, plain <code>ssh</code> works too, and the agent cannot overwrite the config.</p>
+    </spec-decision>
+
+    <spec-decision did="D5" round="1" from="Q5" topic="Signing">
+      <p class="q">Should this key also sign commits?</p>
+      <spec-option value="A" label="No" recommended>The key is only for push/fetch. A signature from a key the agent can exfiltrate means less as proof of authorship.</spec-option>
+      <spec-option value="B" label="Yes, as a signing key" chosen>Commits from the container get the Verified badge. The key must be added on GitHub a second time as a Signing key, and <code>gpg.format ssh</code> must be set.</spec-option>
+      <p class="why">Commits from the container should show as Verified on GitHub. The same key must be added a second time as a Signing key.</p>
+    </spec-decision>
+
+    <spec-decision did="D6" round="2" from="Q6" topic="Signing">
+      <p class="q">Which objects to sign automatically?</p>
+      <spec-option value="A" label="Commits and tags" recommended chosen><code>commit.gpgsign=true</code> and <code>tag.gpgsign=true</code>. Everything from the container is Verified without remembering <code>-S</code>.</spec-option>
+      <spec-option value="B" label="Commits only"><code>commit.gpgsign=true</code>, tags unsigned. Tags are rare in these repos anyway.</spec-option>
+      <spec-option value="C" label="Manually with -S">Nothing is on by default. Easy to forget, so most agent commits would be unsigned.</spec-option>
+      <p class="why">Follows from <a href="#D5">D5</a>: everything the container creates is signed without relying on the agent remembering a flag.</p>
+    </spec-decision>
+
+    <spec-decision did="D7" round="2" from="Q7" topic="Signing">
+      <p class="q">How to pass the signing configuration to git in the container?</p>
+      <spec-option value="A" label="GIT_CONFIG_COUNT variables in docker run" recommended chosen>The launcher sets <code>gpg.format</code>, <code>user.signingkey</code> and <code>*.gpgsign</code> only when the key file exists, like <code>GIT_ENV</code>. Without the key, commits work as today, with no signing errors.</spec-option>
+      <spec-option value="B" label="gitconfig in the repo mounted read-only">A readable file in <code>config/</code>. It is static, so without the key every commit fails with a signing error, unless the launcher mounts it conditionally.</spec-option>
+      <p class="why">Signing is on only when the key exists, so runs without the key keep working, and it follows the existing <code>GIT_ENV</code> pattern.</p>
+    </spec-decision>
+
+    <spec-decision did="D8" round="2" from="Q8" topic="Signing">
+      <p class="q">Verify signatures locally in the container?</p>
+      <spec-option value="A" label="No" recommended chosen>GitHub shows the Verified status. Fewer files and less configuration.</spec-option>
+      <spec-option value="B" label="Yes, allowed_signers">The launcher generates <code>allowed_signers</code> from the <code>.pub</code> file and the author email, so <code>git log --show-signature</code> shows Good signature.</spec-option>
+      <p class="why">Verification on GitHub is enough, so no extra files or configuration.</p>
+    </spec-decision>
+  </section>
+
+  <section id="prompt">
+    <h2>Prompt</h2>
+    <spec-prompt file=".agents/docs/specs/2026-12-02-github-ssh-key.html"></spec-prompt>
+  </section>
+
+</main>
+</body>
+</html>

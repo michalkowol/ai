@@ -108,6 +108,25 @@ if [ -f "$SETTINGS_FILE" ]; then
     SETTINGS_ENV+=(--env-file "$SETTINGS_FILE")
 fi
 
+AI_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+
+# A GitHub-only SSH key, used for git over SSH and to sign commits and tags. Without it nothing changes.
+SSH_ARGS=()
+SSH_KEY_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ai/ssh/github_ed25519"
+if [ -f "$SSH_KEY_FILE" ]; then
+    SSH_KEY_IN_CONTAINER="/etc/ssh/ai/github_ed25519"
+    SSH_ARGS+=(
+        -v "$SSH_KEY_FILE:$SSH_KEY_IN_CONTAINER:ro"
+        -v "$AI_DIR/config/ssh/github_known_hosts:/etc/ssh/ai/github_known_hosts:ro"
+        -v "$AI_DIR/config/ssh/github.conf:/etc/ssh/ssh_config.d/github.conf:ro"
+        -e GIT_CONFIG_COUNT=4
+        -e GIT_CONFIG_KEY_0=gpg.format -e GIT_CONFIG_VALUE_0=ssh
+        -e GIT_CONFIG_KEY_1=user.signingkey -e "GIT_CONFIG_VALUE_1=$SSH_KEY_IN_CONTAINER"
+        -e GIT_CONFIG_KEY_2=commit.gpgsign -e GIT_CONFIG_VALUE_2=true
+        -e GIT_CONFIG_KEY_3=tag.gpgsign -e GIT_CONFIG_VALUE_3=true
+    )
+fi
+
 EXTRA_MOUNTS=()
 if [ -f "$WORKTREE_DIR/.git" ]; then
     GIT_COMMON_DIR="$(cd "$WORKTREE_DIR" && git rev-parse --git-common-dir 2>/dev/null || true)"
@@ -120,8 +139,6 @@ if [ -f "$WORKTREE_DIR/.git" ]; then
         EXTRA_MOUNTS+=(-v "$GIT_COMMON_DIR:$GIT_COMMON_DIR")
     fi
 fi
-
-AI_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
 # Cursor Agent lives in its own image so Claude and bash runs do not have to install it.
 IMAGE_TARGET="base"
@@ -323,6 +340,7 @@ fi
     "${TZ_ENV[@]}" \
     "${GIT_ENV[@]}" \
     "${SETTINGS_ENV[@]}" \
+    "${SSH_ARGS[@]}" \
     -v "$WORKTREE_DIR:/workspace" \
     "${CLAUDE_MOUNTS[@]}" \
     -v "$RUN_DIR/sessions:/home/ubuntu/.claude/sessions" \
