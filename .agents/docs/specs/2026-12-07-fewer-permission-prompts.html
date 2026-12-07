@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="html-spec" content="1">
+  <title>Fewer permission prompts in the ai container</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/global-components.js"></script>
+  <script defer src="assets/local-components.js"></script>
+</head>
+<body>
+<main>
+
+  <spec-header date="2026-12-07" status="implemented">
+    <h1>Fewer permission prompts in the ai container</h1>
+    <p>Claude in the container runs with <code>--dangerously-skip-permissions</code>, yet it keeps asking about <code>git push</code>, <code>gh api</code>, <code>gh pr …</code> and commands with variables. This spec decides which prompts stay.</p>
+  </spec-header>
+
+  <section id="context">
+    <h2>Context</h2>
+    <p>Permission prompts interrupt the agent in the container, although the container starts Claude in bypass mode precisely so that it does not ask. Example messages: "Rule Bash(git push:*) from enterprise managed settings says to ask", "A variable in this command can't be checked before it runs", "'gh api (write)' needs confirmation (mk plugin guard hook)".</p>
+  </section>
+
+  <section id="facts">
+    <h2>Facts</h2>
+    <h3>Prompt sources</h3>
+    <ul>
+      <li><code>ai</code> starts Claude with <code>--dangerously-skip-permissions --effort medium</code>. <cite><code>ai</code>, line 270</cite></li>
+      <li><code>ai</code> mounts <code>config/claude/managed-settings.json</code> as <code>/etc/claude-code/managed-settings.json</code> (read-only). <cite><code>ai</code>, line 257</cite></li>
+      <li>Managed settings have 23 deny rules and 24 ask rules for Bash, among them <code>git push</code> and <code>gh pr merge/comment/review/create/edit/close</code>. <cite><code>config/claude/managed-settings.json</code></cite></li>
+      <li>The mk plugin had a PreToolUse hook <code>guard.sh</code> that copied the same lists and also asked about <code>gh api</code> writes (a method other than GET, <code>-f/-F/--input</code>, a GraphQL mutation). <cite><code>~/.claude/plugins/cache/michalkowol/mk/3.2.2/hooks/guard.sh</code></cite></li>
+      <li>Cursor honors deny decisions from the hook and ignores ask decisions. <cite><code>README.md</code>, line 12</cite></li>
+      <li>The guard hook is already removed: the installed mk 4.0.0 has no <code>hooks/</code> directory. The README still describes the guard hook. <cite><code>~/.claude/plugins/installed_plugins.json</code>; ai-tools, commit <code>bce9561</code> "Remove the guard hook from mk and bump the major version"; <code>README.md</code>, line 12</cite></li>
+      <li>Bash rules support several <code>*</code> wildcards in one rule, also in the middle of the command. <cite>Claude Code changelog, <code>~/.claude/cache/changelog.md</code></cite></li>
+      <li>Ask takes precedence over allow, so "don't ask again" does not switch off an ask rule from managed settings. <cite>Claude Code rule order: deny, ask, allow</cite></li>
+    </ul>
+    <h3>Frequency in transcripts</h3>
+    <ul>
+      <li>Most frequent prompt: <code>'gh api (write)' needs confirmation</code>, about 74 occurrences. Then <code>'git push'</code> (27) and <code>gh pr close/edit/review/comment</code> (3-6 each). <cite><code>~/.claude/projects/**/*.jsonl</code>, message count</cite></li>
+      <li>"A variable (in braces) in this command can't be checked before it runs": about 30 occurrences. <cite>same</cite></li>
+      <li>Commands with variables (<code>$f</code>, <code>$(…)</code>) ran without a prompt in the planning session, so the variable check does not apply to every command. Not verified whether deny rules, ask rules or both trigger it. <cite>Bash commands in the planning session</cite></li>
+    </ul>
+    <h3>Risk</h3>
+    <ul>
+      <li><code>GH_TOKEN</code> is a classic token with the <code>repo</code> and <code>read:org</code> scopes. <cite><code>README.md</code>, "Create the token"</cite></li>
+      <li>The SSH key in the container works only for <code>github.com</code> and reaches every repo the account can push to. <cite><code>README.md</code>, "SSH key for GitHub"; spec <a href="2026-12-02-github-ssh-key.html">2026-12-02-github-ssh-key</a></cite></li>
+      <li>The user earlier rejected a custom Bash command parser in a hook as too costly to maintain. <cite>agent memory, <code>no-custom-bash-parsers</code></cite></li>
+    </ul>
+  </section>
+
+  <section id="out-of-scope">
+    <h2>Out of scope</h2>
+    <ul>
+      <li>Branch protection configuration in GitHub repositories.</li>
+      <li>Cursor Agent permissions (<code>ai --cursor</code>).</li>
+      <li>Claude settings on the host.</li>
+      <li>Other prompt types (protected paths, MCP), see <a href="#D5">D5</a>.</li>
+    </ul>
+  </section>
+
+  <section id="decisions">
+    <h2>Decision log</h2>
+
+    <spec-decision did="D1" round="1" from="Q1" topic="Ask" amended-by="D6">
+      <p class="q">What to do with the ask list (git push, gh pr/issue/release/run/label, gh api writes)?</p>
+      <spec-option value="A" label="Remove all ask rules in the container" recommended>No GitHub prompts at all. Protection stays in container isolation, deny rules and branch protection on GitHub. The agent can push, open a PR, comment or merge on its own.</spec-option>
+      <spec-option value="B" label="Keep only hard-to-undo operations" chosen>Asks only about <code>gh pr merge</code>, <code>gh release create</code>, <code>gh repo create/fork</code>, <code>gh workflow run</code>. Push, comments, PR edits and <code>gh api</code> writes run without a prompt.</spec-option>
+      <spec-option value="C" label="No change">All prompts stay.</spec-option>
+      <p class="note">I would like it to ask about "gh pr merge" only once per session.</p>
+      <p class="why">Prompts stay only for operations that are hard to undo. How merge is handled was decided in <a href="#D6">D6</a>.</p>
+    </spec-decision>
+
+    <spec-decision did="D2" round="1" from="Q2" topic="Ask">
+      <p class="q">Should <code>git push</code> be on the hard-to-undo list?</p>
+      <spec-option value="A" label="No, push without a prompt" recommended chosen>Pushing to a feature branch is everyday work, and undoing it is a plain revert or a branch deletion.</spec-option>
+      <spec-option value="B" label="Yes, ask about push">Every push still needs a click.</spec-option>
+      <p class="note">It goes through when there is --force or something similar.</p>
+      <p class="why">A plain push can be undone, a force push overwrites history on the remote. The variants that still ask are in <a href="#D7">D7</a>.</p>
+    </spec-decision>
+
+    <spec-decision did="D3" round="1" from="Q3" topic="Deny">
+      <p class="q">Where to keep the deny list (gh repo delete, gh secret, gh auth …)?</p>
+      <spec-option value="A" label="Keep deny in managed settings" recommended chosen>The strongest block, Claude cannot bypass it. If variable prompts remain after the ask rules are removed, we come back to it in another round.</spec-option>
+      <spec-option value="B" label="Only in the guard hook">Managed settings without Bash rules, so variable prompts surely disappear. The hook is a parser and can be bypassed, e.g. with a command in a variable.</spec-option>
+      <spec-option value="C" label="Remove deny entirely">Least code. A classic token with <code>repo</code> cannot delete a repo (no <code>delete_repo</code>), but it can set secrets and edit the repo.</spec-option>
+      <p class="why">Deny is the only hard block in the container. Variable prompts are checked after the ask list shrinks.</p>
+    </spec-decision>
+
+    <spec-decision did="D4" round="1" from="Q4" topic="Guard hook">
+      <p class="q">What to do with the mk plugin guard hook (ai-tools) that duplicates the lists?</p>
+      <spec-option value="A" label="Switch off ask with an environment variable" recommended>The hook skips ask when <code>ai</code> sets e.g. <code>MK_GUARD_ASK=0</code>. No change on the host, managed settings decide in the container.</spec-option>
+      <spec-option value="B" label="Remove ask from the hook everywhere">Simpler, but push and PR prompts also disappear on the host.</spec-option>
+      <spec-option value="C" label="Remove the whole hook from mk">Least code to maintain (the hook is a custom Bash parser). On the host only the user's settings remain.</spec-option>
+      <spec-option value="other" label="Other" chosen></spec-option>
+      <p class="note">I already removed it (check).</p>
+      <p class="why">Verified: mk 4.0.0 has no hook (ai-tools <code>bce9561</code>). In this repo only the guard hook mention in the README needs fixing.</p>
+    </spec-decision>
+
+    <spec-decision did="D5" round="1" from="Q5" topic="Other">
+      <p class="q">Which "other" prompts are also annoying?</p>
+      <spec-option value="A" label="Only the ones listed above" recommended chosen>Scope stays with managed settings and the guard hook.</spec-option>
+      <spec-option value="B" label="Edits in .claude/ and .git/">Protected paths ask even in bypass mode.</spec-option>
+      <spec-option value="C" label="MCP tools">E.g. writes to Slack, Jira, Notion.</spec-option>
+      <p class="why">Scope is only the managed settings in this repo.</p>
+    </spec-decision>
+
+    <spec-decision did="D6" round="2" from="Q6" topic="Ask" amends="D1">
+      <p class="q">How to ask about <code>gh pr merge</code> only once per session?</p>
+      <spec-option value="A" label="Small hook in the ai repo" recommended>A hook in <code>config/claude/</code>, wired in managed settings. PreToolUse asks about <code>gh pr merge</code> if there was no successful merge in this session yet. PostToolUse writes a marker per <code>session_id</code> in <code>/tmp</code>. About 20 lines, prefix match only.</spec-option>
+      <spec-option value="B" label="Ask every time">A plain ask rule stays. No code, merges are rare.</spec-option>
+      <spec-option value="C" label="Do not ask at all" chosen>Merge without a prompt, protection only through branch protection.</spec-option>
+      <p class="why">Once per session needs a custom hook, which is not worth it. <code>gh pr merge</code> leaves the ask list. The rest of <a href="#D1">D1</a> stays: <code>gh release create</code>, <code>gh repo create/fork</code> and <code>gh workflow run</code> still ask.</p>
+    </spec-decision>
+
+    <spec-decision did="D7" round="2" from="Q7" topic="Ask">
+      <p class="q">Which <code>git push</code> variants should still ask?</p>
+      <spec-option value="A" label="Force" recommended chosen><code>--force</code>, <code>-f</code>, <code>--force-with-lease</code>, <code>--force-if-includes</code>.</spec-option>
+      <spec-option value="B" label="Refspec with a plus" recommended chosen><code>git push origin +main</code>, i.e. force for a single ref.</spec-option>
+      <spec-option value="C" label="Deleting refs" recommended chosen><code>--delete</code>, <code>-d</code>, <code>origin :branch</code>. Deletes a branch or tag on the remote.</spec-option>
+      <spec-option value="D" label="Mirror and prune" chosen><code>--mirror</code>, <code>--prune</code>. Can delete many refs at once, rarely used.</spec-option>
+      <p class="why">Every push variant that overwrites or deletes refs on the remote still asks. Rules use <code>*</code> wildcards, e.g. <code>Bash(git push *--force*)</code>. Match short flags such as <code>-f</code> and <code>-d</code> as separate words, so branch names like <code>my-fix</code> do not trigger a prompt.</p>
+    </spec-decision>
+  </section>
+
+  <section id="prompt">
+    <h2>Prompt</h2>
+    <spec-prompt file=".agents/docs/specs/2026-12-07-fewer-permission-prompts.html"></spec-prompt>
+  </section>
+
+</main>
+</body>
+</html>

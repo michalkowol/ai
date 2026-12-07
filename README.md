@@ -9,7 +9,7 @@ Slash commands, skills and hooks live in [michalkowol/ai-tools](https://github.c
 /plugin install mk@michalkowol
 ```
 
-Cursor Agent also reads the Claude Code plugins kept in `claude/.claude/`, so `ai --cursor` gets the same commands, skills and hooks. Cursor honors the guard hook's deny decisions but ignores its ask decisions, so commands such as `gh pr create` run there without confirmation.
+Cursor Agent also reads the Claude Code plugins kept in `claude/.claude/`, so `ai --cursor` gets the same commands, skills and hooks.
 
 ## Why
 
