@@ -33,6 +33,7 @@
       <li>Cursor honors deny decisions from the hook and ignores ask decisions. <cite><code>README.md</code>, line 12</cite></li>
       <li>The guard hook is already removed: the installed mk 4.0.0 has no <code>hooks/</code> directory. The README still describes the guard hook. <cite><code>~/.claude/plugins/installed_plugins.json</code>; ai-tools, commit <code>bce9561</code> "Remove the guard hook from mk and bump the major version"; <code>README.md</code>, line 12</cite></li>
       <li>Bash rules support several <code>*</code> wildcards in one rule, also in the middle of the command. <cite>Claude Code changelog, <code>~/.claude/cache/changelog.md</code></cite></li>
+      <li>A Bash rule with <code>:*</code> anywhere in it triggers a startup warning. <code>Bash(git push * :*)</code> is read as the legacy prefix syntax with a literal <code>*</code>, so it matches nothing. <code>Bash(git push * :**)</code> matches as a wildcard but still warns. <cite>startup warnings of <code>claude --settings</code> with each rule</cite></li>
       <li>Ask takes precedence over allow, so "don't ask again" does not switch off an ask rule from managed settings. <cite>Claude Code rule order: deny, ask, allow</cite></li>
     </ul>
     <h3>Frequency in transcripts</h3>
@@ -113,13 +114,20 @@
       <p class="why">Once per session needs a custom hook, which is not worth it. <code>gh pr merge</code> leaves the ask list. The rest of <a href="#D1">D1</a> stays: <code>gh release create</code>, <code>gh repo create/fork</code> and <code>gh workflow run</code> still ask.</p>
     </spec-decision>
 
-    <spec-decision did="D7" round="2" from="Q7" topic="Ask">
+    <spec-decision did="D7" round="2" from="Q7" topic="Ask" amended-by="D8">
       <p class="q">Which <code>git push</code> variants should still ask?</p>
       <spec-option value="A" label="Force" recommended chosen><code>--force</code>, <code>-f</code>, <code>--force-with-lease</code>, <code>--force-if-includes</code>.</spec-option>
       <spec-option value="B" label="Refspec with a plus" recommended chosen><code>git push origin +main</code>, i.e. force for a single ref.</spec-option>
       <spec-option value="C" label="Deleting refs" recommended chosen><code>--delete</code>, <code>-d</code>, <code>origin :branch</code>. Deletes a branch or tag on the remote.</spec-option>
       <spec-option value="D" label="Mirror and prune" chosen><code>--mirror</code>, <code>--prune</code>. Can delete many refs at once, rarely used.</spec-option>
       <p class="why">Every push variant that overwrites or deletes refs on the remote still asks. Rules use <code>*</code> wildcards, e.g. <code>Bash(git push *--force*)</code>. Match short flags such as <code>-f</code> and <code>-d</code> as separate words, so branch names like <code>my-fix</code> do not trigger a prompt.</p>
+    </spec-decision>
+
+    <spec-decision did="D8" round="3" topic="Ask" amends="D7">
+      <p class="q">The ask rule for <code>git push origin :branch</code> cannot be written without a startup warning. Which fix?</p>
+      <spec-option value="A" label="Drop the :ref rule" recommended chosen>No warning at startup. <code>--delete</code> and <code>-d</code> still ask; only the rarely used <code>origin :branch</code> form pushes without a prompt.</spec-option>
+      <spec-option value="B" label="Use Bash(git push * :**)">The rule works as a wildcard and <code>origin :branch</code> asks, but every start shows an informational warning about <code>:*</code>.</spec-option>
+      <p class="why">A warning on every start is worse than one uncovered, rarely used deletion form. The rest of <a href="#D7">D7</a> stays.</p>
     </spec-decision>
   </section>
 
