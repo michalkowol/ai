@@ -1,6 +1,6 @@
 FROM ubuntu:24.04 AS base
 
-RUN apt-get update && apt-get install -y ca-certificates curl git docker.io gh libatomic1 sudo unzip xz-utils \
+RUN apt-get update && apt-get install -y ca-certificates curl git docker.io libatomic1 sudo unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 RUN id ubuntu >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash ubuntu
@@ -13,8 +13,8 @@ USER ubuntu
 ENV PATH="/home/ubuntu/.local/bin:/home/ubuntu/.local/share/mise/shims:$PATH"
 
 RUN curl -fsSL https://mise.run | sh
-RUN mise install node@22 node@26 pnpm@10 pnpm@11 pnpm@12 python@3.14 java@temurin-11 java@temurin-21 java@temurin-25 \
-    && mise use -g node@26 pnpm@12 python@3.14 java@temurin-25 \
+RUN mise install node@22 node@26 pnpm@10 pnpm@11 pnpm@12 python@3.14 java@temurin-11 java@temurin-21 java@temurin-25 gh@2.106.1 \
+    && mise use -g node@26 pnpm@12 python@3.14 java@temurin-25 gh@2.106.1 \
     && mise reshim
 RUN echo 'eval "$(mise activate bash)"' >> /home/ubuntu/.bashrc
 

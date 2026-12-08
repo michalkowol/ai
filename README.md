@@ -68,6 +68,7 @@ The image ships with [mise](https://mise.jdx.dev) and these preinstalled runtime
 | Node.js | `22`, `26` | `26` |
 | Python | latest 3.x | latest 3.x |
 | Java (Temurin) | 11, 21, 25 | 25 |
+| GitHub CLI (`gh`) | `2.106.1` | `2.106.1` |
 
 Pick a version per project with a `mise.toml` in the repo (or `mise use java@temurin-21`
 inside the container). mise shims are on `PATH`, so the choice also applies to
@@ -148,8 +149,8 @@ installed app runs in its own window and keeps the notifications.
 
 ## GitHub CLI
 
-`gh` comes from Ubuntu's package repository, so its version follows the Ubuntu release
-rather than tracking upstream releases.
+`gh` is installed through mise with a pinned version (see [Toolchains](#toolchains)).
+To upgrade, bump `gh@<version>` in the `Dockerfile` and rebuild the image.
 
 Give it a **dedicated token** — not your own.
 
@@ -262,7 +263,7 @@ key in `claude/.claude/mcp-needs-auth-cache.json`, and start `ai` again.
 
 ```
 .
-├── Dockerfile         # Ubuntu + mise (Node, Python, Java) + Playwright MCP + Chromium + Claude + Docker CLI + gh; Cursor in its own stage
+├── Dockerfile         # Ubuntu + mise (Node, pnpm, Python, Java, gh) + Playwright MCP + Chromium + Claude + Docker CLI; Cursor in its own stage
 ├── ai                 # Launcher script
 ├── dashboard/         # Sessions dashboard: server.py + index.html + PWA manifest, service worker, icons
 ├── claude/            # Per-tool config mounted into the container
